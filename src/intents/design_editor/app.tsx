@@ -270,7 +270,7 @@ export const App = () => {
           )}
         />
         <FormField
-          label="水印关键词（逗号/换行分隔；内置已跳过 AI generated、elevenlabs）"
+          label="以下关键词不处理（逗号/换行分割；已跳过 AI generated、elevenlabs）"
           control={(props) => (
             <MultilineInput
               {...props}
