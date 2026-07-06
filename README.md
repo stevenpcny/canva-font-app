@@ -1,199 +1,211 @@
-# Canva Apps SDK starter kit
+# Canva 字幕批量工具（canva-font-app）
 
-Welcome to the **Apps SDK starter kit** for Canva's app development platform. 🎉
+在 **Canva 编辑器**里，一键把整个设计**所有页面**的字幕字号、位置批量统一，还能批量加空白页。
 
-This repo contains everything you need to get an app up and running in a matter of minutes, including a boilerplate project and lots of examples. The complete documentation for the platform is at [canva.dev/docs/apps](https://www.canva.dev/docs/apps/).
+用官方 Canva Apps SDK 开发，直接读写设计里的文字元素——不靠鼠标模拟点击，稳定、快、一次处理几十上百页。
 
-**Note:** The starter kit and documentation assumes some experience with TypeScript and React.
+---
 
-## Requirements
+## 目录
 
-- Node.js `v24`
-- npm `v11`
+- [能做什么](#能做什么)
+- [安装（第一次使用，跟着一步步做）](#安装第一次使用跟着一步步做)
+- [使用指南](#使用指南)
+- [常见问题（出错先看这里）](#常见问题出错先看这里)
+- [给开发者：本地改代码](#给开发者本地改代码)
 
-**Note:** To make sure you're running the correct version of Node.js, we recommend using a version manager, such as [nvm](https://github.com/nvm-sh/nvm#intro). The [.nvmrc](/.nvmrc) file in the root directory of this repo will ensure the correct version is used once you run `nvm install`.
+---
 
-## Quick start
+## 能做什么
 
-```bash
-git clone git@github.com:canva-sdks/canva-apps-sdk-starter-kit.git
-cd canva-apps-sdk-starter-kit
-npm install
+| 功能 | 说明 |
+| --- | --- |
+| **统一字幕字号** | 把所有页面的字幕改成同一个字号 |
+| **标题/正文分档字号** | 一个画面里，靠上的标题、靠下的正文分别设不同字号（自动识别，不用你标） |
+| **统一字幕位置** | 把所有页面的字幕挪到同一个位置 |
+| **标题/正文分档位置** | 标题、正文分别挪到不同位置 |
+| **批量加空白页** | 一次加多页 |
+| **自动跳过水印** | 含 “AI generated”“elevenlabs” 等字样的文本框自动不动，也可自己加关键词 |
+
+> 💡 只处理“改数据”的操作（字号、位置、文字）。像**高亮动画**、**上传视频到页面**这类“操作编辑器界面”的功能不在本工具里。
+
+---
+
+## 安装（第一次使用，跟着一步步做）
+
+整个流程只需做**一次**，之后每次用直接在设计里打开即可。
+
+```mermaid
+flowchart TD
+    A["① 下载 canva-font-bach-processing.js"] --> B["② 打开 Canva 开发者后台，创建 App"]
+    B --> C["③ Code upload：上传刚下载的 js 文件"]
+    C --> D["④ Scopes：勾选设计内容的 读 + 写 权限"]
+    D --> E["⑤ 在你的设计里打开这个 App"]
+    E --> F["✅ 开始批量处理"]
 ```
 
-## Using the boilerplate
+### 前置条件
 
-### Step 1: Start the local development server
+- 一个 **Canva 账号**（能登录 canva.com 就行，免费账号也可以）
+- 一台电脑 + 浏览器（Chrome / Edge 都行）
 
-The `src` directory contains the boilerplate of an app.
+---
 
-To start the boilerplate's development server, run the following command:
+### 步骤 ① 下载程序文件
 
-```bash
-npm start
-```
+1. 在本 GitHub 仓库首页，点开文件 **`canva-font-bach-processing.js`**
+2. 在文件页面右上角点 **“Download raw file”**（下载按钮，图标是 ⬇️）
+3. 记住文件下载到了哪里（一般在“下载”文件夹）
 
-The server becomes available at <http://localhost:8080>.
+> 这个文件就是整个工具，约 1MB。
 
-The app's source code is in the `src/app.tsx` file.
+---
 
-### Step 2: Preview the app
+### 步骤 ② 创建你的 App
 
-The local development server only exposes a JavaScript bundle, so you can't preview an app by visiting <http://localhost:8080>. You can only preview an app via the Canva editor.
+1. 浏览器打开 👉 **https://www.canva.com/developers/apps**
+2. 用你的 Canva 账号登录
+3. 点右上角 **“Create an app”（创建应用）**
+4. 名字随便填（比如 `字幕工具`），其他默认，创建
 
-To preview an app:
+创建后会进入这个 App 的设置页，左边有一列菜单。
 
-1. Create an app via the [Developer Portal](https://www.canva.com/developers/apps).
-2. Select **App source > Development URL**.
-3. In the **Development URL** field, enter the URL of the development server.
-4. Click **Preview**. This opens the Canva editor (and the app) in a new tab.
-5. Click **Open**. (This screen only appears when using an app for the first time.)
+---
 
-The app will appear in the side panel.
+### 步骤 ③ 上传程序文件
 
-### Step 3 (Optional): Enable Hot Module Replacement
+1. 左侧菜单点 **`Code upload`**
+2. 找到 **App source** 这一块，把选项从 “Development URL” 切到 **JavaScript bundle**：
 
-By default, every time you make a change to an app, you have to reload the entire app to see the results of those changes. If you enable [Hot Module Replacement](https://webpack.js.org/concepts/hot-module-replacement/) (HMR), changes will be reflected without a full reload, which significantly speeds up the development loop.
-
-**Note:** HMR does **not** work while running the development server in a Docker container.
-
-To enable HMR:
-
-1. Navigate to an app via the [Your apps](https://www.canva.com/developers/apps).
-1. Select **Security** -> **Credentials** -> **.env file**.
-1. Copy the `.env` file contents.
-1. Paste the contents into the starter kit's `.env` file. For example:
-
-   ```bash
-   CANVA_APP_ORIGIN=https://app-aabbccddeeff.canva-apps.com
-   CANVA_HMR_ENABLED=true
+   ```
+   App source
+     ○ Development URL
+     ● JavaScript bundle    ← 选这个
    ```
 
-1. Restart the local development server.
-1. Reload the app manually to ensure that HMR takes effect.
+3. 点 **“Choose file”**，选中步骤①下载的 `canva-font-bach-processing.js`
+4. 页面上那个红色的 “Translation is required”（翻译）警告**不用管**，那是上架商店才需要的
 
-<details>
-  <summary>Previewing apps in Safari</summary>
+---
 
-By default, the development server is not HTTPS-enabled. This is convenient, as there's no need for a security certificate, but it prevents apps from being previewed in Safari.
+### 步骤 ④ 打开权限（很重要，不开会改不动）
 
-**Why does Safari require the development server to be HTTPS-enabled?**
+1. 左侧菜单点 **`Scopes`**
+2. 找到 **Design content**（设计内容），把 **Read（读）** 和 **Write（写）** 都勾上
+3. 保存
 
-Canva itself is served via HTTPS and most browsers prevent HTTPS pages from loading scripts via non-HTTPS connections. Chrome and Firefox make exceptions for local servers, such as `localhost`, but Safari does not, so if you're using Safari, the development server must be HTTPS-enabled.
+> ⚠️ 如果漏了 Write，运行时会报错 `missing_permission: canva:design:content:write`。
 
-To learn more, see [Loading mixed-content resources](https://developer.mozilla.org/en-US/docs/Web/Security/Mixed_content#loading_mixed-content_resources).
+---
 
-To preview apps in Safari:
+### 步骤 ⑤ 在设计里打开使用
 
-1. Start the development server with HTTPS enabled:
+**第一次**要先预览激活一下：
+
+1. 在 App 设置页点 **“Preview”（预览）**，Canva 编辑器会打开
+2. 之后，打开**你自己要处理的设计**
+3. 左侧工具栏点 **“Apps”（应用）** → 在“你的应用 / 最近使用”里找到它，点开
+
+面板就出现在左侧了，可以开始用。
+
+---
+
+## 使用指南
+
+打开面板后，从上到下有三块功能。
+
+### 一、字幕字号
+
+**最简单的用法（所有字幕统一大小）：**
+
+1. 在 **“目标字号”** 里填一个数字（这个数字和 Canva 里选中文字时字号框显示的一样）
+2. 点 **“应用字号”**
+3. 稍等，看到顶部提示“完成：共 N 页，改了 N 处”即可
+
+**标题和正文分开设置（比如标题要大、正文要小）：**
+
+1. 勾选 **“标题/正文分开处理（按上下位置划分）”**
+2. 填 **“标题改为”** 和 **“正文改为”** 两个字号
+3. 点 **“应用字号”**
+
+> 🔎 工具会**自动**判断：每一页里靠上的字幕当标题、靠下的当正文，你**不用**手动指定谁是标题。如果某页字幕都挨在一起、没有明显的上下分层，会整页当正文处理。
+
+**其他选项：**
+
+- **“只改当前字号 ≥ 此值的文字”**：填 0 表示全改；填一个值可以跳过小字（比如小号说明文字）
+- **“以下关键词不处理”**：把你自己加的水印/固定文案填进去（逗号或换行分隔），这些文本框会被跳过。内置已经跳过含 “AI generated”“elevenlabs” 的
+- **“仅当前页”**：只处理当前这一页，不动其他页
+
+---
+
+### 二、字幕位置统一
+
+**所有字幕挪到同一位置：**
+
+1. 先在某一页把字幕摆到你想要的位置
+2. 点 **“读取当前页”**，X / Y 会自动填上刚才那页字幕的坐标
+3. 点 **“应用位置到所有页面”**
+
+**标题、正文分别定位**（需先勾选上面的“标题/正文分开处理”）：
+
+1. 位置区会变成 **标题 X/Y** 和 **正文 X/Y** 两组
+2. 分别点 **“读取标题”“读取正文”** 自动填，或手动改数字
+3. 点 **“应用位置到所有页面”**
+
+---
+
+### 三、批量添加空白页
+
+1. 填 **“添加页数”**
+2. 点 **“添加空白页”**
+
+---
+
+## 常见问题（出错先看这里）
+
+**Q：提示“N 个元素被锁定未改”，怎么办？**
+A：Canva 自动生成的字幕组是**锁定**状态，程序改不了。到设计里翻到那一页 → 点选字幕组 → 点锁图标**解锁** → 再运行一次即可（已经改过的页会自动跳过，不会重复改坏）。
+
+**Q：字号数字要填多少？和界面对得上吗？**
+A：对得上。你在这里填 80，就等于在 Canva 里把字号设成 80，所见即所得。
+
+**Q：面板里找不到这个 App？**
+A：确认在开发者后台点过一次 **Preview**。第一次必须预览激活，之后才会出现在设计的 Apps 列表里。
+
+**Q：运行报 `missing_permission` / `content:write`？**
+A：回步骤④，把 Scopes 里 Design content 的 **Write** 权限勾上。
+
+**Q：改了没反应 / 位置没动？**
+A：先看顶部提示的“改了 N 处”。如果是 0，多半是全被“锁定”或“关键词跳过”了，看提示里的原因。
+
+**Q：分档时上下分错了？**
+A：工具按“每页内靠上=标题、靠下=正文”自动分。如果你的设计标题正文挨得很近，可能分不出来（会当整页正文）。这种情况可以反馈，调整识别灵敏度。
+
+---
+
+## 给开发者：本地改代码
+
+需要修改功能时（普通使用者**不需要**这一节）。
 
 ```bash
-# Run the main app
-npm start --use-https
-
-# Run an example
-npm start <example_name> --use-https
+# 必须用 Node 22（系统默认版本可能过高，用 Homebrew 的 node@22）
+PATH="/usr/local/opt/node@22/bin:$PATH" npm install
+PATH="/usr/local/opt/node@22/bin:$PATH" npm start   # 本地调试，热更新
 ```
 
-2. Navigate to <https://localhost:8080>.
-3. Bypass the invalid security certificate warning:
-   1. Click **Show details**.
-   2. Click **Visit website**.
-4. In the Developer Portal, set the app's **Development URL** to <https://localhost:8080>.
-5. Click preview (or refresh your app if it's already open).
+- 调试时开发者后台 App source 用 **Development URL** = `http://localhost:8080/`，改代码后在编辑器里关掉面板重开即生效
+- 改完要发布：`npm run build` 会生成 `dist/app.js`，复制成 `canva-font-bach-processing.js` 上传即可
 
-You need to bypass the invalid security certificate warning every time you start the local server. A similar warning will appear in other browsers (and will need to be bypassed) whenever HTTPS is enabled.
+核心代码：
 
-**Note**: If you are running your server on HTTPS (such as for testing on Safari) be sure to change the `CANVA_BACKEND_HOST` environment variable to `https://localhost:3001`.
+- `src/intents/design_editor/caption_ops.ts` — 字号/位置批处理逻辑
+- `src/intents/design_editor/add_pages.ts` — 批量加页
+- `src/intents/design_editor/app.tsx` — 面板界面
 
-</details>
+更多技术约束见 [`README.zh.md`](README.zh.md)。
 
-### Step 4 (Optional): Setup the Canva Dev MCP Server
+---
 
-If you're using AI coding tools, such as Cursor or Claude Code, you can connect to the Canva Dev MCP Server to supercharge your development workflow. See this [setup guide](https://www.canva.dev/docs/apps/mcp-server/) to get started.
+## 分发给别人
 
-## Running an example
-
-The `examples` folder contains demonstration apps for a variety of Canva APIs.
-
-To see a list of all example apps, run the following command:
-
-```bash
-npm start examples
-```
-
-You can use arrow keys to navigate the list and press enter to run a specific example. It will look something like this:
-
-```bash
-  npm start examples
-
-  ? Which example would you like to run? ›
-  ❯   app elements > app element children
-      app elements > app embed elements
-      app elements > app image elements
-      app elements > app shape elements
-      app elements > app text elements
-      app elements > app video elements
-      assets and media > asset upload
-      assets and media > digital asset management
-      assets and media > fonts
-    ↓ assets and media > image editing overlay
-```
-
-To start a specific example app, run the following command:
-
-```bash
-npm start <example_category>/<example_name>
-// or simply
-npm start <example_name>
-```
-
-## Running an example's backend
-
-Some examples have a backend. This backend is defined in the example's `backend/server.ts` file, automatically starts when the `npm start` command is run, and becomes available at <http://localhost:3001>.
-
-To run examples that have a backend:
-
-1. Navigate to the [Your apps](https://www.canva.com/developers/apps) page.
-1. Select the app you want to run the example with.
-1. Copy your environment variables from **Security** -> **Credentials** -> **.env file**.
-1. Paste them into the starter kit's `.env` file.
-
-   For example:
-
-   ```bash
-   CANVA_APP_ID=AABBccddeeff
-   CANVA_APP_ORIGIN=https://app-aabbccddeeff.canva-apps.com
-   CANVA_BACKEND_PORT=3001
-   CANVA_FRONTEND_PORT=8080
-   CANVA_BACKEND_HOST=http://localhost:3001
-   CANVA_HMR_ENABLED=TRUE
-   ```
-
-1. Start the example:
-
-   ```bash
-   npm start fetch
-   ```
-
-The ID of the app must be explicitly defined because it's required to [send and verify HTTP requests](https://www.canva.dev/docs/apps/verifying-http-requests/). If you don't set up the ID in the `.env` file, an error will be thrown when attempting to run the example.
-
-**Note**: If you are running your server on HTTPS (such as for testing on Safari) be sure to change the `CANVA_BACKEND_HOST` environment variable to `https://localhost:3001`.
-
-## Customizing the backend host
-
-If your app has a backend, the URL of the server likely depends on whether it's a development or production build. For example, during development, the backend is probably running on a localhost URL, but once the app's in production, the backend needs to be exposed to the internet.
-
-To more easily customize the URL of the server:
-
-1. Open the `.env` file in the text editor of your choice.
-2. Set the `CANVA_BACKEND_HOST` environment variable to the URL of the server.
-3. When sending a request, use `BACKEND_HOST` as the base URL:
-
-   ```ts
-   const response = await fetch(`${BACKEND_HOST}/custom-route`);
-   ```
-
-   **Note:** `BACKEND_HOST` is a global constant that contains the value of the `CANVA_BACKEND_HOST` environment variable. The variable is made available to the app via webpack and does not need to be imported.
-
-4. Before bundling the app for production, update `CANVA_BACKEND_HOST` to point to the production backend.
+把 `canva-font-bach-processing.js` 发给对方，对方按上面**安装**的步骤②③④⑤，自己创建一个 App 上传即可，无需 Canva 官方审核。
