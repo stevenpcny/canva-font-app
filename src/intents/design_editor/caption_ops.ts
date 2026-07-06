@@ -12,6 +12,11 @@ export const BUILTIN_WATERMARK_KEYWORDS = [
 // 字号相关的用户输入按界面单位（pt）处理，内部转 px。位置（top/left）两边单位一致。
 const PX_PER_PT = 4 / 3;
 
+// 分档时判定"存在标题/正文两簇"的最小间隙（占页高比例）。
+// 上下两簇之间的空隙必须超过页高的这个比例，才认为该页有标题；
+// 否则视为整页同一类（全正文），避免把逐句正文的最上面一句误判成标题。
+const TITLE_GAP_RATIO = 0.1;
+
 export type PageResult = {
   pageNumber: number;
   status: "ok" | "locked" | "unsupported" | "error";
@@ -24,10 +29,10 @@ export type PageResult = {
   samples: string[];
 };
 
-// 标题/正文按绝对 Y 划分：Y < boundaryY 视为上方（标题），否则下方（正文）。
+// 分档时标题/正文按每页内相对位置自动划分（靠上=标题，靠下=正文），无需绝对分界。
 export type SizeMode =
   | { kind: "uniform"; target: number }
-  | { kind: "split"; boundaryY: number; titleSize: number; bodySize: number };
+  | { kind: "split"; titleSize: number; bodySize: number };
 
 export type ResizeOptions = {
   mode: SizeMode;
@@ -41,10 +46,9 @@ export type ResizeOptions = {
 export type PositionMode =
   // 整组移动：把含字幕的组（或顶层字幕文本）整体移到 (x,y)
   | { kind: "uniform"; x: number; y: number }
-  // 分档逐段：按每段绝对 Y 判定标题/正文，各自对齐到不同的绝对位置
+  // 分档逐段：每页内靠上的段对齐到标题位置，靠下的对齐到正文位置
   | {
       kind: "split";
-      boundaryY: number;
       titleX: number;
       titleY: number;
       bodyX: number;
@@ -129,13 +133,13 @@ function makeUnit(
 
 // 收集页面里所有字幕文本段（含组内），过滤空文本/水印，统计锁定。
 function collectCaptionUnits(
-  elements: DesignEditing.AbsoluteElement[],
+  elements: DesignEditing.ElementList,
   keywords: string[],
   result: PageResult,
   includeLocked: boolean,
 ): CaptionUnit[] {
   const units: CaptionUnit[] = [];
-  for (const el of elements) {
+  elements.forEach((el) => {
     if (el.type === "group") {
       const gx = el.left;
       const gy = el.top;
@@ -174,15 +178,15 @@ function collectCaptionUnits(
     } else if (el.type === "text") {
       const t = el.text.readPlaintext();
       if (!t.trim()) {
-        continue;
+        return;
       }
       if (isWatermark(t, keywords)) {
         result.skippedWatermark++;
-        continue;
+        return;
       }
       if (el.locked && !includeLocked) {
         result.lockedElements++;
-        continue;
+        return;
       }
       units.push(
         makeUnit(
@@ -199,20 +203,58 @@ function collectCaptionUnits(
         ),
       );
     }
-  }
+  });
   return units;
+}
+
+// 每页内相对划分标题：靠上的一簇为标题，其余为正文。
+// - 多段：按 absY 排序，在最大间隙处切分；间隙需超过页高的 TITLE_GAP_RATIO 才算有标题，
+//   否则整页视为正文（返回空集），避免逐句正文被误判。
+// - 单段：页高已知时按页面上半判标题，否则视为正文。
+function classifyTitles(
+  units: CaptionUnit[],
+  pageHeight: number | undefined,
+): Set<CaptionUnit> {
+  const titles = new Set<CaptionUnit>();
+  if (units.length === 0) {
+    return titles;
+  }
+  if (units.length === 1) {
+    if (pageHeight && units[0]!.absY < pageHeight / 2) {
+      titles.add(units[0]!);
+    }
+    return titles;
+  }
+  const sorted = [...units].sort((a, b) => a.absY - b.absY);
+  let gapIdx = -1;
+  let maxGap = -1;
+  for (let i = 1; i < sorted.length; i++) {
+    const gap = sorted[i]!.absY - sorted[i - 1]!.absY;
+    if (gap > maxGap) {
+      maxGap = gap;
+      gapIdx = i;
+    }
+  }
+  const threshold = pageHeight ? pageHeight * TITLE_GAP_RATIO : 0;
+  if (maxGap < threshold) {
+    return titles; // 无显著间隙 → 整页正文
+  }
+  for (let i = 0; i < gapIdx; i++) {
+    titles.add(sorted[i]!);
+  }
+  return titles;
 }
 
 // 整组移动的载体（不分档位置用）：含非水印文本的组，或顶层字幕文本元素
 type MovableElement = DesignEditing.GroupElement | DesignEditing.TextElement;
 
 function findPositionTargets(
-  elements: DesignEditing.AbsoluteElement[],
+  elements: DesignEditing.ElementList,
   keywords: string[],
   result: PageResult,
 ): { el: MovableElement; label: string }[] {
   const targets: { el: MovableElement; label: string }[] = [];
-  for (const el of elements) {
+  elements.forEach((el) => {
     if (el.type === "group") {
       const innerTexts: string[] = [];
       el.contents.forEach((c) => {
@@ -233,11 +275,11 @@ function findPositionTargets(
     } else if (el.type === "text") {
       const t = el.text.readPlaintext();
       if (!t.trim()) {
-        continue;
+        return;
       }
       if (isWatermark(t, keywords)) {
         result.skippedWatermark++;
-        continue;
+        return;
       }
       if (el.locked) {
         result.lockedElements++;
@@ -245,13 +287,13 @@ function findPositionTargets(
         targets.push({ el, label: t.slice(0, 10) });
       }
     }
-  }
+  });
   return targets;
 }
 
-// 每页的处理函数：拿到页面元素列表，往 result 里记录改动
+// 每页的处理函数：拿到页面（含尺寸/元素），往 result 里记录改动
 type PageProcessor = (
-  elements: DesignEditing.AbsoluteElement[],
+  page: DesignEditing.AbsolutePage,
   result: PageResult,
 ) => void;
 
@@ -280,11 +322,7 @@ async function forEachPage(
             async ({
               page,
             }: DesignEditing.OpenPageResult<DesignEditing.AbsolutePage>) => {
-              const all: DesignEditing.AbsoluteElement[] = [];
-              page.elements.forEach((el: DesignEditing.AbsoluteElement) =>
-                all.push(el),
-              );
-              processor(all, result);
+              processor(page, result);
             },
           );
           if (response.status === "skipped") {
@@ -316,9 +354,7 @@ async function forCurrentPage(processor: PageProcessor): Promise<PageResult[]> {
       result.status = "unsupported";
       return;
     }
-    const all: DesignEditing.AbsoluteElement[] = [];
-    session.page.elements.forEach((el) => all.push(el));
-    processor(all, result);
+    processor(session.page, result);
     if (result.changed > 0) {
       await session.sync();
     }
@@ -332,21 +368,26 @@ export async function resizeCaptions(
 ): Promise<PageResult[]> {
   const keywords = buildKeywords(opts.userKeywords);
   const mode = opts.mode;
-  const processor: PageProcessor = (elements, result) => {
-    for (const u of collectCaptionUnits(elements, keywords, result, false)) {
-      const before = u.readSizesPt();
-      if (
-        opts.minFontSize > 0 &&
-        before.length > 0 &&
-        Math.max(...before) < opts.minFontSize
-      ) {
+  const processor: PageProcessor = (page, result) => {
+    const all = collectCaptionUnits(page.elements, keywords, result, false);
+    // 先按阈值过滤，剩余的参与（可能的）标题/正文划分
+    const eligible = all.filter((u) => {
+      if (opts.minFontSize > 0 && u.fontPt > 0 && u.fontPt < opts.minFontSize) {
         result.skippedBelowThreshold++;
-        continue;
+        return false;
       }
+      return true;
+    });
+    const titles =
+      mode.kind === "split"
+        ? classifyTitles(eligible, page.dimensions?.height)
+        : new Set<CaptionUnit>();
+    for (const u of eligible) {
+      const before = u.readSizesPt();
       const targetPt =
         mode.kind === "uniform"
           ? mode.target
-          : u.absY < mode.boundaryY
+          : titles.has(u)
             ? mode.titleSize
             : mode.bodySize;
       // 已是目标字号则不动，避免无谓的脏数据提交
@@ -375,10 +416,10 @@ export async function applyPositionAll(
 ): Promise<PageResult[]> {
   const keywords = buildKeywords(opts.userKeywords);
   const mode = opts.mode;
-  const processor: PageProcessor = (elements, result) => {
+  const processor: PageProcessor = (page, result) => {
     if (mode.kind === "uniform") {
       for (const { el, label } of findPositionTargets(
-        elements,
+        page.elements,
         keywords,
         result,
       )) {
@@ -398,9 +439,11 @@ export async function applyPositionAll(
       }
       return;
     }
-    // split：逐段按上下位置分档对齐（判定用移动前的绝对 Y）
-    for (const u of collectCaptionUnits(elements, keywords, result, false)) {
-      const isTitle = u.absY < mode.boundaryY;
+    // split：每页内靠上的段对齐到标题位置，靠下的对齐到正文位置
+    const units = collectCaptionUnits(page.elements, keywords, result, false);
+    const titles = classifyTitles(units, page.dimensions?.height);
+    for (const u of units) {
+      const isTitle = titles.has(u);
       const tx = isTitle ? mode.titleX : mode.bodyX;
       const ty = isTitle ? mode.titleY : mode.bodyY;
       if (
@@ -420,11 +463,10 @@ export async function applyPositionAll(
 }
 
 // 读取当前页某段字幕的绝对位置，用于回填输入框。
-// which: any=第一段；title=第一个 Y<boundaryY 的段（上方）；body=第一个 Y>=boundaryY 的段（下方）。
+// which: any=第一段；title=当前页判为标题的第一段；body=判为正文的第一段。
 export async function readCurrentPosition(
   userKeywords: string[],
   which: "any" | "title" | "body" = "any",
-  boundaryY = 0,
 ): Promise<{ x: number; y: number; label: string } | null> {
   const keywords = buildKeywords(userKeywords);
   let found: { x: number; y: number; label: string } | null = null;
@@ -432,15 +474,22 @@ export async function readCurrentPosition(
     if (session.page.type !== "absolute") {
       return;
     }
-    const all: DesignEditing.AbsoluteElement[] = [];
-    session.page.elements.forEach((el) => all.push(el));
     // 读取时包含锁定元素：锁定组也能读位置
-    const units = collectCaptionUnits(all, keywords, newResult(0), true);
-    const match = units.find((u) => {
-      if (which === "title") return u.absY < boundaryY;
-      if (which === "body") return u.absY >= boundaryY;
-      return true;
-    });
+    const units = collectCaptionUnits(
+      session.page.elements,
+      keywords,
+      newResult(0),
+      true,
+    );
+    let match: CaptionUnit | undefined;
+    if (which === "any") {
+      match = units[0];
+    } else {
+      const titles = classifyTitles(units, session.page.dimensions?.height);
+      match = units.find((u) =>
+        which === "title" ? titles.has(u) : !titles.has(u),
+      );
+    }
     if (match) {
       found = {
         x: Math.round(match.absX),

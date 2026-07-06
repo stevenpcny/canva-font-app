@@ -35,7 +35,6 @@ export const App = () => {
   // 字号
   const [targetFontSize, setTargetFontSize] = useState<number>(80);
   const [splitMode, setSplitMode] = useState(false);
-  const [splitBoundaryY, setSplitBoundaryY] = useState<number>(960);
   const [titleSize, setTitleSize] = useState<number>(90);
   const [bodySize, setBodySize] = useState<number>(60);
   const [minFontSize, setMinFontSize] = useState<number>(0);
@@ -84,12 +83,7 @@ export const App = () => {
     try {
       const res = await resizeCaptions({
         mode: splitMode
-          ? {
-              kind: "split",
-              boundaryY: splitBoundaryY,
-              titleSize,
-              bodySize,
-            }
+          ? { kind: "split", titleSize, bodySize }
           : { kind: "uniform", target: targetFontSize },
         minFontSize: minFontSize || 0,
         userKeywords: userKeywords(),
@@ -113,11 +107,7 @@ export const App = () => {
           : "readpos";
     begin(busyKind);
     try {
-      const pos = await readCurrentPosition(
-        userKeywords(),
-        which,
-        splitBoundaryY,
-      );
+      const pos = await readCurrentPosition(userKeywords(), which);
       if (pos) {
         if (which === "title") {
           setTitleX(pos.x);
@@ -133,9 +123,9 @@ export const App = () => {
       } else {
         setError(
           which === "title"
-            ? "当前页没有找到标题字幕（字号 ≥ 分界值）"
+            ? "当前页没有识别出标题段（靠上的一簇）"
             : which === "body"
-              ? "当前页没有找到正文字幕（字号 < 分界值）"
+              ? "当前页没有识别出正文段（靠下的一簇）"
               : "当前页没有找到字幕元素",
         );
       }
@@ -153,7 +143,6 @@ export const App = () => {
         mode: splitMode
           ? {
               kind: "split",
-              boundaryY: splitBoundaryY,
               titleX,
               titleY,
               bodyX,
@@ -233,18 +222,9 @@ export const App = () => {
         )}
         {splitMode && (
           <Rows spacing="1u">
-            <FormField
-              label="上下分界 Y（字幕 Y 坐标 < 此值算上方=标题，否则下方=正文）"
-              control={(props) => (
-                <NumberInput
-                  {...props}
-                  value={splitBoundaryY}
-                  min={0}
-                  max={100000}
-                  onChange={(v) => setSplitBoundaryY(v ?? 0)}
-                />
-              )}
-            />
+            <Text size="small" tone="tertiary">
+              每页自动识别：靠上的字幕为标题，靠下的为正文（无需填分界）
+            </Text>
             <Columns spacing="1u">
               <Column>
                 <FormField
@@ -358,7 +338,7 @@ export const App = () => {
         {splitMode && (
           <Rows spacing="1u">
             <Text size="small" tone="tertiary">
-              分档模式：上方（Y &lt; 分界值）为标题，下方为正文，分别定位
+              分档模式：每页靠上的字幕为标题、靠下的为正文，分别定位
             </Text>
             <Columns spacing="1u" alignY="end">
               <Column>
