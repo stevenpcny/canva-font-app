@@ -9,7 +9,7 @@ export const BUILTIN_WATERMARK_KEYWORDS = [
 ];
 
 // SDK 的 fontSize 单位是 px；Canva 界面字号框显示的是 pt（1pt = 4/3 px）。
-// 用户输入按界面单位（pt）理解，内部转 px。位置（top/left）两边单位一致，无需换算。
+// 字号相关的用户输入按界面单位（pt）处理，内部转 px。位置（top/left）两边单位一致。
 const PX_PER_PT = 4 / 3;
 
 export type PageResult = {
@@ -24,9 +24,10 @@ export type PageResult = {
   samples: string[];
 };
 
+// 标题/正文按绝对 Y 划分：Y < boundaryY 视为上方（标题），否则下方（正文）。
 export type SizeMode =
   | { kind: "uniform"; target: number }
-  | { kind: "split"; boundary: number; titleSize: number; bodySize: number };
+  | { kind: "split"; boundaryY: number; titleSize: number; bodySize: number };
 
 export type ResizeOptions = {
   mode: SizeMode;
@@ -40,10 +41,10 @@ export type ResizeOptions = {
 export type PositionMode =
   // 整组移动：把含字幕的组（或顶层字幕文本）整体移到 (x,y)
   | { kind: "uniform"; x: number; y: number }
-  // 分档逐段：按每段字号判定标题/正文，各自对齐到不同的绝对位置
+  // 分档逐段：按每段绝对 Y 判定标题/正文，各自对齐到不同的绝对位置
   | {
       kind: "split";
-      boundary: number;
+      boundaryY: number;
       titleX: number;
       titleY: number;
       bodyX: number;
@@ -80,38 +81,6 @@ function newResult(pageNumber: number): PageResult {
   };
 }
 
-function collectTextElements(
-  elements: Iterable<DesignEditing.AbsoluteElement>,
-): {
-  texts: DesignEditing.TextElement[];
-  lockedCount: number;
-} {
-  const texts: DesignEditing.TextElement[] = [];
-  let lockedCount = 0;
-  for (const el of elements) {
-    if (el.type === "text") {
-      if (el.locked) {
-        lockedCount++;
-      } else {
-        texts.push(el);
-      }
-    } else if (el.type === "group") {
-      const inner: DesignEditing.GroupContentElement[] = [];
-      el.contents.forEach((c) => inner.push(c));
-      for (const c of inner) {
-        if (c.type === "text") {
-          if (el.locked || c.locked) {
-            lockedCount++;
-          } else {
-            texts.push(c as DesignEditing.TextElement);
-          }
-        }
-      }
-    }
-  }
-  return { texts, lockedCount };
-}
-
 function readSizesPt(range: DesignEditing.TextElement["text"]): number[] {
   return range
     .readTextRegions()
@@ -120,49 +89,164 @@ function readSizesPt(range: DesignEditing.TextElement["text"]): number[] {
     .map((px) => Math.round((px / PX_PER_PT) * 10) / 10);
 }
 
-function applyResizeToText(
-  el: DesignEditing.TextElement,
-  opts: ResizeOptions,
+// 一个字幕文本段的可操作单元：读绝对位置/字号、改字号、按绝对坐标定位。
+// 组内元素坐标相对组原点，故换算 元素坐标 = 绝对坐标 − 组左上角。
+type CaptionUnit = {
+  label: string;
+  absX: number;
+  absY: number;
+  fontPt: number;
+  readSizesPt: () => number[];
+  setAbsolute: (x: number, y: number) => void;
+  setFontSize: (pt: number) => void;
+};
+
+function makeUnit(
+  range: DesignEditing.TextElement["text"],
+  plaintext: string,
+  absX: number,
+  absY: number,
+  setLeftTop: (left: number, top: number) => void,
+  gx: number,
+  gy: number,
+): CaptionUnit {
+  const sizes = readSizesPt(range);
+  return {
+    label: plaintext.slice(0, 10),
+    absX,
+    absY,
+    fontPt: sizes.length ? Math.max(...sizes) : 0,
+    readSizesPt: () => readSizesPt(range),
+    // 传入的是绝对坐标，换算回元素相对坐标（顶层元素 gx=gy=0）
+    setAbsolute: (x, y) => setLeftTop(x - gx, y - gy),
+    setFontSize: (pt) =>
+      range.formatParagraph(
+        { index: 0, length: plaintext.length },
+        { fontSize: Math.round(pt * PX_PER_PT * 100) / 100 },
+      ),
+  };
+}
+
+// 收集页面里所有字幕文本段（含组内），过滤空文本/水印，统计锁定。
+function collectCaptionUnits(
+  elements: DesignEditing.AbsoluteElement[],
   keywords: string[],
   result: PageResult,
-) {
-  const range = el.text;
-  const plaintext = range.readPlaintext();
-  if (!plaintext.trim()) {
-    return;
-  }
-  if (isWatermark(plaintext, keywords)) {
-    result.skippedWatermark++;
-    return;
-  }
-  const before = readSizesPt(range);
-  if (opts.minFontSize > 0) {
-    // 读不到字号时不套阈值，直接改（阈值只用于排除明确的小字）
-    if (before.length > 0 && Math.max(...before) < opts.minFontSize) {
-      result.skippedBelowThreshold++;
-      return;
+  includeLocked: boolean,
+): CaptionUnit[] {
+  const units: CaptionUnit[] = [];
+  for (const el of elements) {
+    if (el.type === "group") {
+      const gx = el.left;
+      const gy = el.top;
+      const gLocked = el.locked;
+      el.contents.forEach((c) => {
+        if (c.type !== "text") {
+          return;
+        }
+        const t = c.text.readPlaintext();
+        if (!t.trim()) {
+          return;
+        }
+        if (isWatermark(t, keywords)) {
+          result.skippedWatermark++;
+          return;
+        }
+        if ((gLocked || c.locked) && !includeLocked) {
+          result.lockedElements++;
+          return;
+        }
+        units.push(
+          makeUnit(
+            c.text,
+            t,
+            gx + c.left,
+            gy + c.top,
+            (left, top) => {
+              c.left = left;
+              c.top = top;
+            },
+            gx,
+            gy,
+          ),
+        );
+      });
+    } else if (el.type === "text") {
+      const t = el.text.readPlaintext();
+      if (!t.trim()) {
+        continue;
+      }
+      if (isWatermark(t, keywords)) {
+        result.skippedWatermark++;
+        continue;
+      }
+      if (el.locked && !includeLocked) {
+        result.lockedElements++;
+        continue;
+      }
+      units.push(
+        makeUnit(
+          el.text,
+          t,
+          el.left,
+          el.top,
+          (left, top) => {
+            el.left = left;
+            el.top = top;
+          },
+          0,
+          0,
+        ),
+      );
     }
   }
-  let targetPt: number;
-  if (opts.mode.kind === "uniform") {
-    targetPt = opts.mode.target;
-  } else {
-    const cur = before.length > 0 ? Math.max(...before) : 0;
-    targetPt = cur >= opts.mode.boundary ? opts.mode.titleSize : opts.mode.bodySize;
+  return units;
+}
+
+// 整组移动的载体（不分档位置用）：含非水印文本的组，或顶层字幕文本元素
+type MovableElement = DesignEditing.GroupElement | DesignEditing.TextElement;
+
+function findPositionTargets(
+  elements: DesignEditing.AbsoluteElement[],
+  keywords: string[],
+  result: PageResult,
+): { el: MovableElement; label: string }[] {
+  const targets: { el: MovableElement; label: string }[] = [];
+  for (const el of elements) {
+    if (el.type === "group") {
+      const innerTexts: string[] = [];
+      el.contents.forEach((c) => {
+        if (c.type === "text") {
+          innerTexts.push(c.text.readPlaintext());
+        }
+      });
+      const captionTexts = innerTexts.filter(
+        (t) => t.trim() && !isWatermark(t, keywords),
+      );
+      if (captionTexts.length > 0) {
+        if (el.locked) {
+          result.lockedElements++;
+        } else {
+          targets.push({ el, label: captionTexts[0]!.slice(0, 10) });
+        }
+      }
+    } else if (el.type === "text") {
+      const t = el.text.readPlaintext();
+      if (!t.trim()) {
+        continue;
+      }
+      if (isWatermark(t, keywords)) {
+        result.skippedWatermark++;
+        continue;
+      }
+      if (el.locked) {
+        result.lockedElements++;
+      } else {
+        targets.push({ el, label: t.slice(0, 10) });
+      }
+    }
   }
-  // 已经是目标字号则不动，避免无谓的脏数据提交
-  if (before.length > 0 && before.every((s) => Math.abs(s - targetPt) < 0.5)) {
-    return;
-  }
-  range.formatParagraph(
-    { index: 0, length: plaintext.length },
-    { fontSize: Math.round(targetPt * PX_PER_PT * 100) / 100 },
-  );
-  const after = readSizesPt(range);
-  result.samples.push(
-    `「${plaintext.slice(0, 10)}」${before.join("/") || "?"}→${after.join("/") || "?"}`,
-  );
-  result.changed++;
+  return targets;
 }
 
 // 每页的处理函数：拿到页面元素列表，往 result 里记录改动
@@ -242,16 +326,42 @@ async function forCurrentPage(processor: PageProcessor): Promise<PageResult[]> {
   return [result];
 }
 
-// ===== 功能 1：字幕字号（统一 / 标题正文分档）=====
+// ===== 功能 1：字幕字号（统一 / 按上下位置分档）=====
 export async function resizeCaptions(
   opts: ResizeOptions,
 ): Promise<PageResult[]> {
   const keywords = buildKeywords(opts.userKeywords);
+  const mode = opts.mode;
   const processor: PageProcessor = (elements, result) => {
-    const { texts, lockedCount } = collectTextElements(elements);
-    result.lockedElements = lockedCount;
-    for (const t of texts) {
-      applyResizeToText(t, opts, keywords, result);
+    for (const u of collectCaptionUnits(elements, keywords, result, false)) {
+      const before = u.readSizesPt();
+      if (
+        opts.minFontSize > 0 &&
+        before.length > 0 &&
+        Math.max(...before) < opts.minFontSize
+      ) {
+        result.skippedBelowThreshold++;
+        continue;
+      }
+      const targetPt =
+        mode.kind === "uniform"
+          ? mode.target
+          : u.absY < mode.boundaryY
+            ? mode.titleSize
+            : mode.bodySize;
+      // 已是目标字号则不动，避免无谓的脏数据提交
+      if (
+        before.length > 0 &&
+        before.every((s) => Math.abs(s - targetPt) < 0.5)
+      ) {
+        continue;
+      }
+      u.setFontSize(targetPt);
+      const after = u.readSizesPt();
+      result.samples.push(
+        `「${u.label}」${before.join("/") || "?"}→${after.join("/") || "?"}`,
+      );
+      result.changed++;
     }
   };
   return opts.currentPageOnly
@@ -259,132 +369,7 @@ export async function resizeCaptions(
     : forEachPage(processor, opts.onProgress);
 }
 
-// ===== 功能 2：字幕位置统一 =====
-// 整组移动的载体：含非水印文本的组，或页面顶层的非水印文本元素
-type MovableElement = DesignEditing.GroupElement | DesignEditing.TextElement;
-
-function findPositionTargets(
-  elements: DesignEditing.AbsoluteElement[],
-  keywords: string[],
-  result: PageResult,
-): { el: MovableElement; label: string }[] {
-  const targets: { el: MovableElement; label: string }[] = [];
-  for (const el of elements) {
-    if (el.type === "group") {
-      const innerTexts: string[] = [];
-      el.contents.forEach((c) => {
-        if (c.type === "text") {
-          innerTexts.push(c.text.readPlaintext());
-        }
-      });
-      const captionTexts = innerTexts.filter(
-        (t) => t.trim() && !isWatermark(t, keywords),
-      );
-      if (captionTexts.length > 0) {
-        if (el.locked) {
-          result.lockedElements++;
-        } else {
-          targets.push({ el, label: captionTexts[0]!.slice(0, 10) });
-        }
-      }
-    } else if (el.type === "text") {
-      const t = el.text.readPlaintext();
-      if (!t.trim()) {
-        continue;
-      }
-      if (isWatermark(t, keywords)) {
-        result.skippedWatermark++;
-        continue;
-      }
-      if (el.locked) {
-        result.lockedElements++;
-      } else {
-        targets.push({ el, label: t.slice(0, 10) });
-      }
-    }
-  }
-  return targets;
-}
-
-// 逐段的字幕单元：可读字号、读当前绝对位置、按绝对坐标定位。
-// 组内元素坐标相对组原点，故换算 元素坐标 = 绝对坐标 − 组左上角。
-type CaptionUnit = {
-  label: string;
-  fontPt: number;
-  absX: number;
-  absY: number;
-  setAbsolute: (x: number, y: number) => void;
-};
-
-function collectCaptionUnits(
-  elements: DesignEditing.AbsoluteElement[],
-  keywords: string[],
-  result: PageResult,
-  includeLocked: boolean,
-): CaptionUnit[] {
-  const units: CaptionUnit[] = [];
-  for (const el of elements) {
-    if (el.type === "group") {
-      const gx = el.left;
-      const gy = el.top;
-      const gLocked = el.locked;
-      el.contents.forEach((c) => {
-        if (c.type !== "text") {
-          return;
-        }
-        const t = c.text.readPlaintext();
-        if (!t.trim()) {
-          return;
-        }
-        if (isWatermark(t, keywords)) {
-          result.skippedWatermark++;
-          return;
-        }
-        if ((gLocked || c.locked) && !includeLocked) {
-          result.lockedElements++;
-          return;
-        }
-        const sizes = readSizesPt(c.text);
-        units.push({
-          label: t.slice(0, 10),
-          fontPt: sizes.length ? Math.max(...sizes) : 0,
-          absX: gx + c.left,
-          absY: gy + c.top,
-          setAbsolute: (x, y) => {
-            c.left = x - gx;
-            c.top = y - gy;
-          },
-        });
-      });
-    } else if (el.type === "text") {
-      const t = el.text.readPlaintext();
-      if (!t.trim()) {
-        continue;
-      }
-      if (isWatermark(t, keywords)) {
-        result.skippedWatermark++;
-        continue;
-      }
-      if (el.locked && !includeLocked) {
-        result.lockedElements++;
-        continue;
-      }
-      const sizes = readSizesPt(el.text);
-      units.push({
-        label: t.slice(0, 10),
-        fontPt: sizes.length ? Math.max(...sizes) : 0,
-        absX: el.left,
-        absY: el.top,
-        setAbsolute: (x, y) => {
-          el.left = x;
-          el.top = y;
-        },
-      });
-    }
-  }
-  return units;
-}
-
+// ===== 功能 2：字幕位置（整组统一 / 按上下位置分档）=====
 export async function applyPositionAll(
   opts: PositionOptions,
 ): Promise<PageResult[]> {
@@ -413,9 +398,9 @@ export async function applyPositionAll(
       }
       return;
     }
-    // split：逐段按字号分档对齐
+    // split：逐段按上下位置分档对齐（判定用移动前的绝对 Y）
     for (const u of collectCaptionUnits(elements, keywords, result, false)) {
-      const isTitle = u.fontPt >= mode.boundary;
+      const isTitle = u.absY < mode.boundaryY;
       const tx = isTitle ? mode.titleX : mode.bodyX;
       const ty = isTitle ? mode.titleY : mode.bodyY;
       if (
@@ -435,11 +420,11 @@ export async function applyPositionAll(
 }
 
 // 读取当前页某段字幕的绝对位置，用于回填输入框。
-// which: any=第一段；title=第一个字号≥boundary的段；body=第一个字号<boundary的段。
+// which: any=第一段；title=第一个 Y<boundaryY 的段（上方）；body=第一个 Y>=boundaryY 的段（下方）。
 export async function readCurrentPosition(
   userKeywords: string[],
   which: "any" | "title" | "body" = "any",
-  boundary = 0,
+  boundaryY = 0,
 ): Promise<{ x: number; y: number; label: string } | null> {
   const keywords = buildKeywords(userKeywords);
   let found: { x: number; y: number; label: string } | null = null;
@@ -452,8 +437,8 @@ export async function readCurrentPosition(
     // 读取时包含锁定元素：锁定组也能读位置
     const units = collectCaptionUnits(all, keywords, newResult(0), true);
     const match = units.find((u) => {
-      if (which === "title") return u.fontPt >= boundary;
-      if (which === "body") return u.fontPt < boundary;
+      if (which === "title") return u.absY < boundaryY;
+      if (which === "body") return u.absY >= boundaryY;
       return true;
     });
     if (match) {

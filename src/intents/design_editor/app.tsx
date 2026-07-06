@@ -35,7 +35,7 @@ export const App = () => {
   // 字号
   const [targetFontSize, setTargetFontSize] = useState<number>(80);
   const [splitMode, setSplitMode] = useState(false);
-  const [splitBoundary, setSplitBoundary] = useState<number>(70);
+  const [splitBoundaryY, setSplitBoundaryY] = useState<number>(960);
   const [titleSize, setTitleSize] = useState<number>(90);
   const [bodySize, setBodySize] = useState<number>(60);
   const [minFontSize, setMinFontSize] = useState<number>(0);
@@ -72,8 +72,8 @@ export const App = () => {
 
   const runResize = async () => {
     if (splitMode) {
-      if (!splitBoundary || !titleSize || !bodySize) {
-        setError("分档模式需填写分界字号、标题字号、正文字号");
+      if (!titleSize || !bodySize) {
+        setError("分档模式需填写标题字号、正文字号");
         return;
       }
     } else if (!targetFontSize || targetFontSize < 1 || targetFontSize > 800) {
@@ -86,7 +86,7 @@ export const App = () => {
         mode: splitMode
           ? {
               kind: "split",
-              boundary: splitBoundary,
+              boundaryY: splitBoundaryY,
               titleSize,
               bodySize,
             }
@@ -116,7 +116,7 @@ export const App = () => {
       const pos = await readCurrentPosition(
         userKeywords(),
         which,
-        splitBoundary,
+        splitBoundaryY,
       );
       if (pos) {
         if (which === "title") {
@@ -153,7 +153,7 @@ export const App = () => {
         mode: splitMode
           ? {
               kind: "split",
-              boundary: splitBoundary,
+              boundaryY: splitBoundaryY,
               titleX,
               titleY,
               bodyX,
@@ -215,7 +215,7 @@ export const App = () => {
         <Checkbox
           checked={splitMode}
           onChange={(_, checked) => setSplitMode(checked)}
-          label="标题/正文分开设置字号"
+          label="标题/正文分开处理（按上下位置划分）"
         />
         {!splitMode && (
           <FormField
@@ -234,14 +234,14 @@ export const App = () => {
         {splitMode && (
           <Rows spacing="1u">
             <FormField
-              label="分界字号（原字号 ≥ 此值算标题，否则算正文）"
+              label="上下分界 Y（字幕 Y 坐标 < 此值算上方=标题，否则下方=正文）"
               control={(props) => (
                 <NumberInput
                   {...props}
-                  value={splitBoundary}
-                  min={1}
-                  max={800}
-                  onChange={(v) => setSplitBoundary(v ?? 0)}
+                  value={splitBoundaryY}
+                  min={0}
+                  max={100000}
+                  onChange={(v) => setSplitBoundaryY(v ?? 0)}
                 />
               )}
             />
@@ -358,7 +358,7 @@ export const App = () => {
         {splitMode && (
           <Rows spacing="1u">
             <Text size="small" tone="tertiary">
-              分档模式：标题段（字号 ≥ 分界值）和正文段分别定位
+              分档模式：上方（Y &lt; 分界值）为标题，下方为正文，分别定位
             </Text>
             <Columns spacing="1u" alignY="end">
               <Column>
