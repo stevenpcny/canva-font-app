@@ -22,7 +22,14 @@ import {
 } from "./caption_ops";
 import { addBlankPages } from "./add_pages";
 
-type Busy = "none" | "resize" | "position" | "readpos" | "addpages";
+type Busy =
+  | "none"
+  | "resize"
+  | "position"
+  | "readpos"
+  | "readpos-title"
+  | "readpos-body"
+  | "addpages";
 
 export const App = () => {
   // 字号
@@ -35,9 +42,13 @@ export const App = () => {
   const [currentOnly, setCurrentOnly] = useState(false);
   // 水印（字号和位置共用）
   const [keywordsText, setKeywordsText] = useState<string>("");
-  // 位置
+  // 位置（不分档：单组；分档：标题/正文各一组）
   const [posX, setPosX] = useState<number>(0);
   const [posY, setPosY] = useState<number>(0);
+  const [titleX, setTitleX] = useState<number>(0);
+  const [titleY, setTitleY] = useState<number>(0);
+  const [bodyX, setBodyX] = useState<number>(0);
+  const [bodyY, setBodyY] = useState<number>(0);
   // 加页
   const [pageCount, setPageCount] = useState<number>(1);
   // 运行状态
@@ -93,16 +104,40 @@ export const App = () => {
     }
   };
 
-  const runReadPos = async () => {
-    begin("readpos");
+  const runReadPos = async (which: "any" | "title" | "body") => {
+    const busyKind =
+      which === "title"
+        ? "readpos-title"
+        : which === "body"
+          ? "readpos-body"
+          : "readpos";
+    begin(busyKind);
     try {
-      const pos = await readCurrentPosition(userKeywords());
+      const pos = await readCurrentPosition(
+        userKeywords(),
+        which,
+        splitBoundary,
+      );
       if (pos) {
-        setPosX(Math.round(pos.x));
-        setPosY(Math.round(pos.y));
-        setNotice(`已读取「${pos.label}」位置：X ${Math.round(pos.x)}，Y ${Math.round(pos.y)}`);
+        if (which === "title") {
+          setTitleX(pos.x);
+          setTitleY(pos.y);
+        } else if (which === "body") {
+          setBodyX(pos.x);
+          setBodyY(pos.y);
+        } else {
+          setPosX(pos.x);
+          setPosY(pos.y);
+        }
+        setNotice(`已读取「${pos.label}」位置：X ${pos.x}，Y ${pos.y}`);
       } else {
-        setError("当前页没有找到字幕元素");
+        setError(
+          which === "title"
+            ? "当前页没有找到标题字幕（字号 ≥ 分界值）"
+            : which === "body"
+              ? "当前页没有找到正文字幕（字号 < 分界值）"
+              : "当前页没有找到字幕元素",
+        );
       }
     } catch (e) {
       fail(e);
@@ -115,8 +150,16 @@ export const App = () => {
     begin("position");
     try {
       const res = await applyPositionAll({
-        x: posX,
-        y: posY,
+        mode: splitMode
+          ? {
+              kind: "split",
+              boundary: splitBoundary,
+              titleX,
+              titleY,
+              bodyX,
+              bodyY,
+            }
+          : { kind: "uniform", x: posX, y: posY },
         userKeywords: userKeywords(),
         onProgress: (done, total) => setProgress({ done, total }),
       });
@@ -274,42 +317,123 @@ export const App = () => {
         </Button>
 
         <Title size="small">字幕位置统一</Title>
-        <Columns spacing="1u" alignY="end">
-          <Column>
-            <FormField
-              label="X"
-              control={(props) => (
-                <NumberInput
-                  {...props}
-                  value={posX}
-                  onChange={(v) => setPosX(v ?? 0)}
+        {!splitMode && (
+          <Columns spacing="1u" alignY="end">
+            <Column>
+              <FormField
+                label="X"
+                control={(props) => (
+                  <NumberInput
+                    {...props}
+                    value={posX}
+                    onChange={(v) => setPosX(v ?? 0)}
+                  />
+                )}
+              />
+            </Column>
+            <Column>
+              <FormField
+                label="Y"
+                control={(props) => (
+                  <NumberInput
+                    {...props}
+                    value={posY}
+                    onChange={(v) => setPosY(v ?? 0)}
+                  />
+                )}
+              />
+            </Column>
+            <Column width="content">
+              <Button
+                variant="secondary"
+                onClick={() => runReadPos("any")}
+                loading={busy === "readpos"}
+                disabled={running && busy !== "readpos"}
+              >
+                读取当前页
+              </Button>
+            </Column>
+          </Columns>
+        )}
+        {splitMode && (
+          <Rows spacing="1u">
+            <Text size="small" tone="tertiary">
+              分档模式：标题段（字号 ≥ 分界值）和正文段分别定位
+            </Text>
+            <Columns spacing="1u" alignY="end">
+              <Column>
+                <FormField
+                  label="标题 X"
+                  control={(props) => (
+                    <NumberInput
+                      {...props}
+                      value={titleX}
+                      onChange={(v) => setTitleX(v ?? 0)}
+                    />
+                  )}
                 />
-              )}
-            />
-          </Column>
-          <Column>
-            <FormField
-              label="Y"
-              control={(props) => (
-                <NumberInput
-                  {...props}
-                  value={posY}
-                  onChange={(v) => setPosY(v ?? 0)}
+              </Column>
+              <Column>
+                <FormField
+                  label="标题 Y"
+                  control={(props) => (
+                    <NumberInput
+                      {...props}
+                      value={titleY}
+                      onChange={(v) => setTitleY(v ?? 0)}
+                    />
+                  )}
                 />
-              )}
-            />
-          </Column>
-          <Column width="content">
-            <Button
-              variant="secondary"
-              onClick={runReadPos}
-              loading={busy === "readpos"}
-              disabled={running && busy !== "readpos"}
-            >
-              读取当前页
-            </Button>
-          </Column>
-        </Columns>
+              </Column>
+              <Column width="content">
+                <Button
+                  variant="secondary"
+                  onClick={() => runReadPos("title")}
+                  loading={busy === "readpos-title"}
+                  disabled={running && busy !== "readpos-title"}
+                >
+                  读取标题
+                </Button>
+              </Column>
+            </Columns>
+            <Columns spacing="1u" alignY="end">
+              <Column>
+                <FormField
+                  label="正文 X"
+                  control={(props) => (
+                    <NumberInput
+                      {...props}
+                      value={bodyX}
+                      onChange={(v) => setBodyX(v ?? 0)}
+                    />
+                  )}
+                />
+              </Column>
+              <Column>
+                <FormField
+                  label="正文 Y"
+                  control={(props) => (
+                    <NumberInput
+                      {...props}
+                      value={bodyY}
+                      onChange={(v) => setBodyY(v ?? 0)}
+                    />
+                  )}
+                />
+              </Column>
+              <Column width="content">
+                <Button
+                  variant="secondary"
+                  onClick={() => runReadPos("body")}
+                  loading={busy === "readpos-body"}
+                  disabled={running && busy !== "readpos-body"}
+                >
+                  读取正文
+                </Button>
+              </Column>
+            </Columns>
+          </Rows>
+        )}
         <Button
           variant="primary"
           onClick={runPosition}
