@@ -475,17 +475,6 @@ export const App = () => {
                   `${r.lockedElements} 个元素被锁定未改`}
               </Text>
             ))}
-            {results.flatMap((r) =>
-              r.samples.map((s, idx) => (
-                <Text
-                  key={`${r.pageNumber}-${idx}`}
-                  size="small"
-                  tone="tertiary"
-                >
-                  P{r.pageNumber || "当前"} {s}
-                </Text>
-              )),
-            )}
           </Rows>
         )}
       </Rows>
